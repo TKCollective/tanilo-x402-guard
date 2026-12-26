@@ -2,8 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import { taniloGuard } from "../src/index.js";
-import { ASSETS, TERMS, NOW, ctx, recorder, mockApi, signedAnswer, hang, TEST_JWKS, TEST_KID } from "./helpers.mjs";
+import { ASSETS, TERMS, NOW, ctx, recorder, mockApi, signedAnswer, hang, TEST_JWKS, TEST_KID, legacyGuard as taniloGuard } from "./helpers.mjs";
 
 const capPP = { cap_id: "per-call", amount: "5.00", currency: "USD", scope: "per_purchase" };
 const signed = (api, extra = {}) => ({ mode: "signed", terms: TERMS, cap: capPP, assets: ASSETS, now: NOW, fetch: api.fetchImpl, baseUrl: "https://api.test", ...extra });
@@ -41,7 +40,7 @@ test("contradicted in signed mode aborts and still hands over the receipt", asyn
 test("nothing to send (no terms for the resource, no cap): no call is made", async () => {
   const api = mockApi();
   const r = recorder();
-  const out = await taniloGuard(signed(api, { cap: undefined, ...r }))(ctx({ url: "https://other.example/x" }));
+  const out = await taniloGuard(signed(api, { cap: undefined, onNotEvaluated: "allow", ...r }))(ctx({ url: "https://other.example/x" }));   // 0.3.0 default is "block"
   assert.equal(out, undefined);
   assert.equal(api.calls.length, 0);
   assert.equal(r.decisions[0].receipt, null);
@@ -81,7 +80,7 @@ for (const [name, behave] of Object.entries(FAILURES)) {
         assert.equal(out.abort, true);
         assert.match(out.reason, /unavailable: .*no result is assumed/);
       } else assert.equal(out, undefined);
-      assert.deepEqual(d.policy.applied, [`unavailable: onUnavailable = ${policy}`, "not_evaluated: onNotEvaluated = allow"]);   // the second line: the bindings, unnamed in the helper terms
+      assert.deepEqual(d.policy.applied, [`unavailable: onUnavailable = ${policy}`, "not_configured: not blocked (no protection for that field)"]);   // the second line: the bindings, unnamed in the helper terms (0.3.0: not_configured)
     }
   });
 }

@@ -2,9 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import crypto from "node:crypto";
-import { taniloGuard } from "../src/index.js";
 import { atomicToDecimal, divideExact } from "../src/amount.js";
-import { ASSETS, TERMS, NOW, NET, USDC_BASE, URL_WEATHER, ctx, recorder } from "./helpers.mjs";
+import { ASSETS, TERMS, NOW, NET, USDC_BASE, URL_WEATHER, ctx, recorder, legacyGuard as taniloGuard } from "./helpers.mjs";
 
 const base = (extra = {}) => ({ terms: TERMS, assets: ASSETS, now: NOW, ...extra });
 const status = (d, ct) => d.checks.find((c) => c.check_type === ct).status;
@@ -36,7 +35,7 @@ test("corrected price is allowed and the result names its subject", async () => 
   const d = r.decisions[0];
   assert.equal(d.allow, true);
   assert.equal(d.checks[0].summary, "contract_price_match verified: the offered price matches the supplied term under contract-price-match/v0.1 (unsigned, computed locally)");
-  assert.equal(status(d, "spend_cap"), "not_evaluated");
+  assert.equal(status(d, "spend_cap"), "not_configured");   // 0.3.0: no cap supplied is not_configured (was not_evaluated)
 });
 
 test("a quantity per payment divides the amount exactly into the unit price", async () => {
@@ -157,13 +156,13 @@ test("payee_match: onPayeeMismatch: allow lets the payment through and still rep
   assert.doesNotMatch(out2.reason, /payee_match/);
 });
 
-test("payee_match: not_evaluated when the terms entry names no payTo; follows onNotEvaluated (default allow)", async () => {
+test("payee_match: not_configured when the terms entry names no payTo; reported and never blocking (0.3.0; was not_evaluated)", async () => {
   const r = recorder();
   assert.equal(await taniloGuard(base(r))(ctx({ amount: "1000000", payTo: "0x9999999999999999999999999999999999999999" })), undefined);
   const p = r.decisions[0].checks.find((c) => c.check_type === "payee_match");
-  assert.equal(p.status, "not_evaluated");
+  assert.equal(p.status, "not_configured");
   assert.equal(p.reason, "no_payTo_in_terms");
-  assert.deepEqual(r.decisions[0].checks.map((c) => c.check_type), ["contract_price_match", "spend_cap", "payee_match", "asset_match", "network_match"]);
+  assert.deepEqual(r.decisions[0].checks.map((c) => c.check_type), ["contract_price_match", "spend_cap", "payee_match", "asset_match", "network_match", "resource_match"]);   // resource_match: new in 0.3.0
 });
 
 test("payee_match: non-EVM addresses are compared exactly", async () => {
@@ -201,12 +200,15 @@ test("a now() that throws or returns no valid Date is indeterminate, not a guess
 // ── spend cap ───────────────────────────────────────────────────────────────────────────────────────────
 
 const capPP = { cap_id: "per-call", amount: "1.00", currency: "USD", scope: "per_purchase" };
+// These guards have a cap and no terms. With no terms entry the price check is not_evaluated, which the 0.3.0
+// default stops, so the cap tests say onNotEvaluated: "allow" to keep testing the cap alone.
+const capOnly = (cap, extra = {}) => ({ assets: ASSETS, now: NOW, cap, onNotEvaluated: "allow", ...extra });
 
 test("over cap aborts; exactly at cap is allowed", async () => {
-  const over = await taniloGuard({ assets: ASSETS, now: NOW, cap: capPP })(ctx({ amount: "1000001" }));
+  const over = await taniloGuard(capOnly(capPP))(ctx({ amount: "1000001" }));
   assert.match(over.reason, /spend_cap contradicted: offered total 1\.000001 USD exceeds the remaining supplied cap 1\.00 by 0\.000001 under spend-cap\/v0\.1/);
   const r = recorder();
-  assert.equal(await taniloGuard({ assets: ASSETS, now: NOW, cap: capPP, ...r })(ctx({ amount: "1000000" })), undefined);
+  assert.equal(await taniloGuard(capOnly(capPP, r))(ctx({ amount: "1000000" })), undefined);
   assert.equal(status(r.decisions[0], "spend_cap"), "verified");
   assert.match(r.decisions[0].checks.find((c) => c.check_type === "spend_cap").summary, /fits within the remaining supplied cap under spend-cap\/v0\.1/);
 });
@@ -215,7 +217,7 @@ test("per_period uses alreadySpent() for every payment", async () => {
   const seen = [];
   const cap = { cap_id: "october", amount: "10.00", currency: "USD", scope: "per_period", period: { from: "2026-10-01T00:00:00Z", to: "2026-11-01T00:00:00Z" },
     alreadySpent: async (info) => { seen.push(info); return "9.50"; } };
-  const g = taniloGuard({ assets: ASSETS, now: NOW, cap });
+  const g = taniloGuard(capOnly(cap));
   assert.equal(await g(ctx({ amount: "500000" })), undefined);             // 9.50 + 0.50 = 10.00: at cap
   const out = await g(ctx({ amount: "500001" }));
   assert.match(out.reason, /exceeds the remaining supplied cap 0\.50 by 0\.000001/);
@@ -251,20 +253,22 @@ test("indeterminate: blocked by default, allowed under onIndeterminate: allow, a
   const out1 = await taniloGuard(base({ terms: indeterminateTerms, ...r1 }))(indeterminateCtx());
   assert.equal(out1.abort, true);
   assert.match(out1.reason, /contract_price_match indeterminate: currency_mismatch/);
-  assert.deepEqual(r1.decisions[0].policy.applied, ["indeterminate: onIndeterminate = block", "not_evaluated: onNotEvaluated = allow"]);
+  assert.deepEqual(r1.decisions[0].policy.applied, ["indeterminate: onIndeterminate = block", "not_configured: not blocked (no protection for that field)"]);   // 0.3.0: no cap and no bindings are not_configured
   const r2 = recorder();
   assert.equal(await taniloGuard(base({ terms: indeterminateTerms, onIndeterminate: "allow", ...r2 }))(indeterminateCtx()), undefined);
   assert.equal(status(r2.decisions[0], "contract_price_match"), "indeterminate");
 });
 
-test("not_evaluated (no terms for the resource): allowed by default, blocked under onNotEvaluated: block, always reported", async () => {
+test("not_evaluated (no terms for the resource): blocked by default since 0.3.0, allowed under onNotEvaluated: allow, always reported", async () => {
   const r1 = recorder();
-  assert.equal(await taniloGuard(base(r1))(ctx({ url: "https://other.example/x" })), undefined);
+  assert.equal(await taniloGuard(base({ onNotEvaluated: "allow", ...r1 }))(ctx({ url: "https://other.example/x" })), undefined);
   assert.equal(status(r1.decisions[0], "contract_price_match"), "not_evaluated");
   assert.match(r1.decisions[0].checks[0].summary, /no supplied terms for https:\/\/other\.example\/x/);
-  const out = await taniloGuard(base({ onNotEvaluated: "block" }))(ctx({ url: "https://other.example/x" }));
-  assert.equal(out.abort, true);
-  assert.match(out.reason, /contract_price_match not evaluated/);
+  for (const options of [{}, { onNotEvaluated: "block" }]) {   // the default is now "block"
+    const out = await taniloGuard(base(options))(ctx({ url: "https://other.example/x" }));
+    assert.equal(out.abort, true);
+    assert.match(out.reason, /contract_price_match not evaluated/);
+  }
 });
 
 test("contradicted aborts even when every other policy is allow", async () => {
@@ -338,8 +342,12 @@ test("malformed requirements never throw; they are aborted under the default pol
     const g = taniloGuard(base({ cap: capPP, onIndeterminate: policy, ...r }));
     for (const c of MALFORMED) {
       const out = await g(c);
-      if (policy === "block") assert.equal(out?.abort, true, `expected abort for ${JSON.stringify(c)?.slice(0, 80)}`);
-      else assert.equal(out, undefined);
+      // 0.3.0: a 402 that does not name the requested URL (no resource URL, x402 version 1, no 402 at all) is
+      // stopped under every policy. Where the URL is named and something else is malformed (the amount, payTo, the
+      // asset), the checks are indeterminate and still follow onIndeterminate.
+      const named = typeof c?.paymentRequired?.resource?.url === "string" && c.paymentRequired.x402Version !== 1;
+      if (policy === "block" || !named) assert.equal(out?.abort, true, `expected abort for ${JSON.stringify(c)?.slice(0, 80)}`);
+      else assert.equal(out, undefined, JSON.stringify(c)?.slice(0, 80));
     }
     assert.equal(r.decisions.length, MALFORMED.length);
     for (const d of r.decisions) assert.ok(d.checks.every((c) => typeof c.summary === "string" && c.summary.length > 0));

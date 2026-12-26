@@ -1,12 +1,18 @@
 // Runs the guard inside the real x402 client and @x402/fetch, at the version installed in X402_DIR
 // (test/compat/<version>/node_modules). Started by test/compat/run.mjs for each version.
+//
+// GUARD_SRC (optional) points at another copy of src/index.js, for example the one inside an installed package
+// (<project>/node_modules/@tanilo/x402-guard/src/index.js). Without it the repository's own source is tested.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
 import fs from "node:fs";
 import { createRequire } from "node:module";
-import { taniloGuard } from "../../src/index.js";
+import { pathToFileURL } from "node:url";
 import { startMockSeller, mockScheme } from "../../examples/mock-seller.mjs";
+
+const SRC = process.env.GUARD_SRC ? pathToFileURL(path.resolve(process.env.GUARD_SRC)).href : new URL("../../src/index.js", import.meta.url).href;
+const { taniloGuard } = await import(SRC);
 
 const DIR = process.env.X402_DIR;
 const require = createRequire(path.join(DIR, "noop.js"));
@@ -28,17 +34,22 @@ async function setup(guardOptions) {
   // assets its scheme recognizes. The mock scheme recognizes none, so allow any asset here (its USD cap then
   // applies to nothing). 2.19.0 has no spend controls.
   if (typeof client.setSpendControls === "function") client.setSpendControls({ allowedAssets: true });
-  const chained = client.register(NET, mockScheme).onBeforePaymentCreation(taniloGuard({
+  // 0.3.0: the entry names payTo, asset and network and a cap is supplied, so that every check is evaluated under
+  // the default policy (onNotEvaluated is now "block"); the guard is installed with guard.install and the paying
+  // fetch is built with guard.wrapFetch, which is what gives the guard the requested URL.
+  const guard = taniloGuard({
     assets: ASSETS,
-    terms: [{ resource: seller.url, seller: "seller.example", sku: "api.weather.v1", unit: "call",
+    cap: { cap_id: "c", amount: "10.00", currency: "USD", scope: "per_purchase" },
+    terms: [{ resource: seller.url, seller: "seller.example", sku: "api.weather.v1", unit: "call", payTo: PAY_TO, asset: USDC, network: NET,
       terms: [{ agreement_id: "MSA-2026-014", version: "1", seller: "seller.example", product_scope: { skus: ["api.weather.v1"] }, currency: "USD", unit: "call", price_per_unit: "1.00", effective_from: "2026-01-01T00:00:00Z" }] }],
     onDecision: (d) => decisions.push(d),
     ...guardOptions,
-  }));
-  return { seller, decisions, client, chained, fetchWithPay: wrapFetchWithPayment(fetch, client), setPrice: (p) => { price = p; } };
+  });
+  const chained = guard.install(client.register(NET, mockScheme));
+  return { seller, decisions, client, chained, fetchWithPay: guard.wrapFetch(fetch, (f) => wrapFetchWithPayment(f, client)), setPrice: (p) => { price = p; } };
 }
 
-test(`@x402/core ${VERSION}: onBeforePaymentCreation accepts the guard and returns the client`, async () => {
+test(`@x402/core ${VERSION}: guard.install registers the guard's hooks and returns the client`, async () => {
   const s = await setup();
   try { assert.equal(s.chained, s.client); } finally { await s.seller.close(); }
 });
@@ -63,8 +74,8 @@ test(`@x402/core ${VERSION}: a wrong price is stopped before any payment is crea
   } finally { await s.seller.close(); }
 });
 
-test(`@x402/core ${VERSION}: a resource with no terms is allowed (not_evaluated) and reported`, async () => {
-  const s = await setup({ terms: [] });
+test(`@x402/core ${VERSION}: a resource with no terms is reported not_evaluated, and allowed under onNotEvaluated: allow`, async () => {
+  const s = await setup({ terms: [], onNotEvaluated: "allow" });   // the 0.3.0 default is "block"; see x402.security.mjs
   try {
     s.setPrice("1000000");
     const res = await s.fetchWithPay(s.seller.url);

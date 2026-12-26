@@ -5,8 +5,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { taniloGuard, evaluateLocal } from "../src/index.js";
-import { mockApi } from "./helpers.mjs";
+import { evaluateLocal } from "../src/index.js";
+import { mockApi, legacyGuard as taniloGuard } from "./helpers.mjs";
 
 const load = (f) => JSON.parse(fs.readFileSync(new URL(`./vectors/${f}`, import.meta.url), "utf8"));
 const CPM = load("contract-price.vectors.json");

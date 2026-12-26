@@ -3,10 +3,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { taniloGuard } from "../src/index.js";
 import { claimHashFor } from "../src/signed.js";
 import { jcs } from "../src/rules/contract-price-jcs.js";
-import { ASSETS, TERMS, NOW, ctx, mockApi } from "./helpers.mjs";
+import { ASSETS, TERMS, NOW, ctx, mockApi, legacyGuard as taniloGuard } from "./helpers.mjs";
 
 // Copied verbatim (types removed) from tanilo-mcp src/index.ts, function sha256Canonical (main 6bfd01e, lines
 // 259-267). The hosted endpoint, tanilo-mcp-remote lib/tools.js lines 46-49 (main 6740a0b), is the same code.

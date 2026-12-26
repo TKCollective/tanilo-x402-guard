@@ -8,8 +8,7 @@
 //   caller's per-payment cap $1 (which a 0.10 payment passes).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { taniloGuard } from "../src/index.js";
-import { ctx, recorder, NOW } from "./helpers.mjs";
+import { ctx, recorder, NOW, legacyGuard as taniloGuard } from "./helpers.mjs";
 
 const NET = "eip155:84532";
 const USDC = "0x036CbD53842c5426634e7929541eC2318f3dCF7e";
@@ -44,16 +43,16 @@ test("S-BS-06 control: the canonical requirement is allowed by both checks", asy
   assert.equal(status(r.decisions[0], "spend_cap"), "verified");
 });
 
-test("the issue's point, reproduced: a cap alone lets the ×10 overcharge through (guard with no terms, default policy)", async () => {
+test("the issue's point, reproduced: a cap alone lets the ×10 overcharge through (guard with no terms, onNotEvaluated: allow, the 0.2.x default)", async () => {
   const r = recorder();
-  const out = await taniloGuard({ mode: "local", cap: CAP, assets: ASSETS, now: NOW, ...r })(sbs06(INFLATED_X10));
-  assert.equal(out, undefined, "no terms supplied: contract_price_match is not evaluated and onNotEvaluated defaults to allow");
+  const out = await taniloGuard({ mode: "local", cap: CAP, assets: ASSETS, now: NOW, onNotEvaluated: "allow", ...r })(sbs06(INFLATED_X10));
+  assert.equal(out, undefined, "no terms supplied: contract_price_match is not evaluated and onNotEvaluated: allow lets it through");
   assert.equal(status(r.decisions[0], "contract_price_match"), "not_evaluated");
   assert.equal(status(r.decisions[0], "spend_cap"), "verified");
 });
 
-test("…and onNotEvaluated: \"block\" stops any payment for which no term was supplied", async () => {
-  const out = await taniloGuard({ mode: "local", cap: CAP, assets: ASSETS, now: NOW, onNotEvaluated: "block" })(sbs06(INFLATED_X10));
+test("…and the 0.3.0 default (onNotEvaluated: \"block\") stops any payment for which no term was supplied", async () => {
+  const out = await taniloGuard({ mode: "local", cap: CAP, assets: ASSETS, now: NOW })(sbs06(INFLATED_X10));
   assert.equal(out?.abort, true);
   assert.match(out.reason, /contract_price_match not evaluated: no supplied terms for /);
 });

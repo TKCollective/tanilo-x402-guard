@@ -2,6 +2,10 @@
 // No keys, no chain, no network beyond 127.0.0.1. The seller first asks 2.00 USD for a call your terms price
 // at 1.00: the guard stops it. Then it asks 1.00: the payment goes ahead.
 //
+// What this configuration protects: the price for the requested URL and a cap per purchase, and (always) that the
+// seller's 402 names the URL that was requested. It declares no payTo, asset or network, so the recipient, the
+// asset and the network are not checked here (reported as not_configured). See README, "What it checks".
+//
 //   cd examples && npm install && node fetch-local.mjs
 import { wrapFetchWithPayment, x402Client } from "@x402/fetch";
 import { encodePaymentRequiredHeader } from "@x402/core/http";
@@ -17,7 +21,7 @@ const seller = await startMockSeller({ encodePaymentRequiredHeader, price: () =>
 const client = new x402Client();
 client.setSpendControls?.({ allowedAssets: true });             // @x402/core 2.28.0 (not 2.19.0): the mock scheme recognizes no default asset
 client.register(NET, mockScheme);
-client.onBeforePaymentCreation(taniloGuard({
+const guard = taniloGuard({
   mode: "local",
   assets: { [NET]: { [USDC]: { currency: "USD", decimals: 6 } } },   // your choice: this maps USDC on Base to USD
   terms: [{
@@ -31,8 +35,9 @@ client.onBeforePaymentCreation(taniloGuard({
     console.log(`  decision: ${d.allow ? "allow" : "abort"} (${d.mode})`);
     for (const c of d.checks) console.log(`    ${c.summary}`);
   },
-}));
-const fetchWithPay = wrapFetchWithPayment(fetch, client);
+});
+guard.install(client);                                          // registers the guard's hooks on the client
+const fetchWithPay = guard.wrapFetch(fetch, (f) => wrapFetchWithPayment(f, client));   // the guard takes the requested URL from each call
 
 console.log(`1. The seller asks 2.00 USD; the supplied term says 1.00.`);
 try {

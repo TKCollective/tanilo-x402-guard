@@ -2,7 +2,8 @@
 // published rule and signs the result with a throwaway Ed25519 key, in the response shape of the live route.
 import crypto from "node:crypto";
 import { jcs } from "../src/rules/contract-price-jcs.js";
-import { evaluateLocal } from "../src/index.js";
+import { evaluateLocal, taniloGuard } from "../src/index.js";
+import { inGuardedRequest } from "./mini-x402.mjs";
 
 export const USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 export const NET = "eip155:8453";
@@ -21,6 +22,22 @@ export const TERMS = [{
 export function ctx({ amount = "1000000", url = URL_WEATHER, asset = USDC_BASE, network = NET, payTo = "0x1111111111111111111111111111111111111111", ...rest } = {}) {
   const req = { scheme: "exact", network, asset, amount, payTo, maxTimeoutSeconds: 60, extra: {}, ...rest };
   return { paymentRequired: { x402Version: 2, resource: { url }, accepts: [req] }, selectedRequirements: req };
+}
+
+/**
+ * The guard as the tests written before 0.3.0 call it: the hook, called directly with a context.
+ * The hook stops any call that has no requested URL. Each call here runs inside a guarded request made with
+ * guard.wrapFetch over a local test double (inGuardedRequest in mini-x402.mjs), for the URL the context's 402 names
+ * (an honest seller), or for URL_WEATHER when the context names none or one that is not an http(s) URL.
+ * Nothing else is preset: the policies are the 0.3.0 defaults unless the test sets one. A test written for the
+ * 0.2.x default (a resource with no terms is allowed) now sets onNotEvaluated: "allow" itself, where it can be seen.
+ * The tests of the binding, the new default and the permits are in request-binding.test.mjs.
+ */
+const httpUrl = (s) => { try { const u = new URL(s); return u.protocol === "http:" || u.protocol === "https:" ? u.href : null; } catch { return null; } };
+export function legacyGuard(options) {
+  const guard = taniloGuard(options);
+  const hook = (context) => inGuardedRequest(guard, httpUrl(context?.paymentRequired?.resource?.url) ?? URL_WEATHER, () => guard(context));
+  return Object.assign(hook, { guard });
 }
 
 export function recorder() {
