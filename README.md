@@ -281,14 +281,14 @@ For the 0.1.x to 0.2.0 changes, see [CHANGELOG.md](CHANGELOG.md).
 - **`mode: "local"`** (default): the rules run inside your process. The guard makes no network requests and sends nothing to Tanilo. Results are unsigned.
 - **`mode: "signed"`**: for a payment whose 402 names the requested URL, the guard sends the payment's terms and the inputs you supplied (the offer, your terms,
   your cap and what `alreadySpent()` returned) to the Tanilo API, `POST https://api.tanilo.io/v1/verify-facts`,
-  and gets a signed receipt back. The receipt carries those inputs. No key is needed during the beta; requests
+  and can receive a signed receipt when signing succeeds. No key is needed during the beta; requests
   are rate-limited. The guard also runs the rules locally, sends only input they can read, and reads each
   result from the signed payload. If the API does not answer in `timeoutMs` (default 3000), answers anything
   but 200, or gives no readable signed receipt, the result is unavailable; no result is assumed. If you pass `jwks`, use a copy of Tanilo's key set you have obtained over HTTPS from tanilo.io and trust; the receipt's signature is checked against it before its result is used. Without it, signed
   mode uses the API's result after cross-checking it against the local rule (a different result is treated as
   unavailable), and the receipt can be verified offline later.
 
-A signed receipt contains the inputs sent for the checks it covers: the offer, plus your terms, your cap and the amount already spent where those checks ran. Anyone you share a receipt with can read them. What the Tanilo API keeps is described in Tanilo's [privacy notice](https://tanilo.io/privacy).
+Receipts disclose commercial information. Contract-price receipts include the offer, input digests and evaluation steps. When the rule selects a term and price for comparison, the receipt includes the selected term’s metadata and price. It does not embed every supplied term in full. Spend-cap receipts include the supplied offer and cap. Retain the complete original inputs separately to replay the checks. Anyone you share a receipt with can read its contents. What the Tanilo API keeps is described in Tanilo's [privacy notice](https://tanilo.io/privacy).
 
 The API requires `subject.claim_hash`. The guard sets it to `sha256-` followed by the SHA-256 hex digest of the
 RFC 8785 canonical JSON of the one check's `input` object when it sends one check (the same value tanilo-mcp
@@ -334,7 +334,7 @@ result = verify(receipt, jwks_by_issuer={"https://tanilo.io/.well-known/jwks.jso
 print(result.status, result.errors)
 ```
 
-Only `status == "valid"` means the receipt verified. An empty error list on its own does not. A valid receipt shows the check ran on those inputs and was signed by Tanilo; it does not show your terms were genuine, who the seller is, or that the payment should be made.
+Only `status == "valid"` means the receipt verified. An empty error list on its own does not. A valid signature establishes that the signed bytes verify under the authenticated Tanilo key and have not been altered. The payload records Tanilo's reported check result; signature verification alone does not independently establish execution or correctness. It does not show your terms were genuine, who the seller is, or that the payment should be made.
 
 ## Options
 
@@ -356,4 +356,4 @@ Apache-2.0. The copied rules are Apache-2.0; the test vectors are CC0-1.0.
 
 ### Client testing
 
-We tested with x402-conformance 2.1.0 and recommend version 2.1.0 or later for client testing. Our use of this tool does not imply that its author endorses the Guard. Check the Guard decision and signer calls separately. In our C2 test with SDK 2.28.0, the client rejected a malformed amount before the Guard ran.
+We tested with x402-conformance 2.1.0 and recommend version 2.2.1 or later for client testing. Our use of this tool does not imply that its author endorses the Guard. Check the Guard decision and signer calls separately. In our C2 test with version 2.1.0 and SDK 2.28.0, the client rejected a malformed amount before the Guard ran, and C2 reported a failure. That failure was a fault of the check in versions 1.7.1 to 2.2.0, corrected in 2.2.1.
